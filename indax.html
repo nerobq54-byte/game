@@ -1,0 +1,230 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>Camera Shoot Game</title>
+<script src="https://unpkg.com/peerjs@1.5.2/dist/peerjs.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs"></script>
+<script src="https://cdn.jsdelivr.net/npm/@tensorflow-models/coco-ssd"></script>
+<style>
+ *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+ body{margin:0;background:#111;color:#fff;font-family:sans-serif;overflow:hidden}
+ #login{position:fixed;inset:0;display:flex;flex-direction:column;gap:12px;align-items:center;justify-content:center;padding:20px;background:#111;z-index:10}
+ input,#go{font-size:18px;padding:12px;border-radius:10px;border:0;width:100%;max-width:320px}
+ #go{background:#e53935;color:#fff;font-weight:bold}
+ #game{display:none}
+ video{position:fixed;inset:0;width:100%;height:100%;object-fit:cover}
+ #cross{position:fixed;left:50%;top:42%;width:70px;height:70px;margin:-35px 0 0 -35px;border:3px solid #0f0;border-radius:50%;transition:border-color .1s}
+ #cross:before,#cross:after{content:"";position:absolute;background:#0f0}
+ #cross:before{left:50%;top:-10px;bottom:-10px;width:2px}
+ #cross:after{top:50%;left:-10px;right:-10px;height:2px}
+ #cross.red{border-color:#f00;box-shadow:0 0 12px #f00}
+ #cross.red:before,#cross.red:after{background:#f00}
+ #board{position:fixed;top:8px;left:8px;right:8px;background:#000a;border-radius:10px;padding:8px;font-size:13px;max-height:30vh;overflow:auto;z-index:4}
+ #board div{display:flex;justify-content:space-between;padding:3px 0}
+ #chips{position:fixed;bottom:12px;left:0;right:130px;display:flex;gap:8px;overflow-x:auto;padding:0 10px;z-index:6}
+ .chip{background:#000a;border:2px solid #fff;border-radius:20px;padding:8px 14px;white-space:nowrap}
+ .chip.sel{border-color:#0f0;color:#0f0}
+ #gunwrap{position:fixed;left:50%;bottom:50px;width:260px;margin-left:-130px;pointer-events:none;transition:transform .08s;z-index:3;mix-blend-mode:multiply}
+ #gunwrap.recoil{transform:translateY(30px)}
+ #gun{width:100%;display:block;transform:rotate(55deg);transform-origin:50% 80%}
+ #flash{position:fixed;left:50%;bottom:260px;width:70px;height:70px;margin-left:-35px;border-radius:50%;background:radial-gradient(#fff,#ffcc33 40%,#ff6600 70%,transparent 72%);opacity:0;pointer-events:none;z-index:3}
+ #flash.on{opacity:1}
+ #fire{position:fixed;right:22px;bottom:50px;width:100px;height:100px;border-radius:50%;border:4px solid #fff;background:radial-gradient(circle at 35% 30%,#ff7a7a,#e60000 60%,#8a0000);box-shadow:0 0 14px #000a;padding:0;z-index:6;display:flex;align-items:center;justify-content:center}
+ #fire:active{transform:scale(.9)}
+ #dead{position:fixed;inset:0;background:#b00a;display:none;align-items:center;justify-content:center;font-size:34px;z-index:8;text-align:center}
+ #msg{position:fixed;top:30%;left:0;right:0;text-align:center;font-size:26px;pointer-events:none;text-shadow:0 0 6px #000;z-index:7}
+</style>
+</head>
+<body>
+<div id="login">
+ <h2>Camera Shoot Game</h2>
+ <input id="name" placeholder="Your name">
+ <input id="room" placeholder="Room code (leave empty to create new)" inputmode="numeric">
+ <button id="go">START</button>
+ <div id="status"></div>
+</div>
+<div id="game">
+ <video id="cam" autoplay playsinline muted></video>
+ <div id="cross"></div>
+ <div id="gunwrap"><img id="gun" src="images.jpeg"></div>
+ <div id="flash"></div>
+ <div id="board"></div>
+ <div id="msg"></div>
+ <div id="chips"></div>
+ <button id="fire">
+  <svg width="56" height="56" viewBox="0 0 56 56" fill="none" stroke="#fff" stroke-width="4">
+   <circle cx="28" cy="28" r="17"/><circle cx="28" cy="28" r="4" fill="#fff"/>
+   <line x1="28" y1="2" x2="28" y2="14"/><line x1="28" y1="42" x2="28" y2="54"/>
+   <line x1="2" y1="28" x2="14" y2="28"/><line x1="42" y1="28" x2="54" y2="28"/>
+  </svg>
+ </button>
+ <div id="dead">You are down!</div>
+</div>
+<script>
+const $=id=>document.getElementById(id);
+let peer,myId,myName,isHost=false,hostConn=null,conns={},players={},target=null,roomCode;
+let myLoc=null,amDead=false,model=null,aimed=false;
+
+function dist(a,b){
+ if(!a||!b||a.lat==null||b.lat==null)return null;
+ const R=6371000,r=x=>x*Math.PI/180;
+ const dLa=r(b.lat-a.lat),dLo=r(b.lng-a.lng);
+ const h=Math.sin(dLa/2)**2+Math.cos(r(a.lat))*Math.cos(r(b.lat))*Math.sin(dLo/2)**2;
+ return Math.round(2*R*Math.asin(Math.sqrt(h)));
+}
+function say(t){$('msg').textContent=t;setTimeout(()=>{if($('msg').textContent===t)$('msg').textContent=''},1500)}
+
+function shootFx(){
+ const g=$('gunwrap'),f=$('flash');
+ g.classList.add('recoil');f.classList.add('on');
+ setTimeout(()=>{g.classList.remove('recoil');f.classList.remove('on')},120);
+}
+
+// Enemy detection: crosshair turns red when it is on a person's body
+function startAimDetection(){
+ if(typeof cocoSsd==='undefined')return;
+ cocoSsd.load({base:'lite_mobilenet_v2'}).then(m=>{model=m;aimLoop()});
+}
+async function aimLoop(){
+ try{
+  const v=$('cam');
+  if(v.videoWidth){
+   const preds=await model.detect(v);
+   const W=window.innerWidth,H=window.innerHeight;
+   const sc=Math.max(W/v.videoWidth,H/v.videoHeight);
+   const ox=(v.videoWidth*sc-W)/2,oy=(v.videoHeight*sc-H)/2;
+   const px=(W/2+ox)/sc,py=(H*0.42+oy)/sc;
+   aimed=preds.some(p=>p.class==='person'&&p.score>0.5&&
+    px>p.bbox[0]&&px<p.bbox[0]+p.bbox[2]&&py>p.bbox[1]&&py<p.bbox[1]+p.bbox[3]);
+   $('cross').classList.toggle('red',aimed);
+  }
+ }catch(e){}
+ setTimeout(aimLoop,250);
+}
+
+$('go').onclick=async()=>{
+ myName=$('name').value.trim()||'Player';
+ const code=$('room').value.trim();
+ $('status').textContent='Starting camera...';
+ try{
+  const s=await navigator.mediaDevices.getUserMedia({video:{facingMode:'environment'},audio:false});
+  $('cam').srcObject=s;
+ }catch(e){$('status').textContent='Please allow camera access';return}
+ startLocation();
+ startAimDetection();
+ if(code){joinRoom(code)}else{hostRoom()}
+};
+
+function startLocation(){
+ if(!navigator.geolocation)return;
+ navigator.geolocation.watchPosition(p=>{
+  myLoc={lat:p.coords.latitude,lng:p.coords.longitude};
+  if(isHost){if(players.host){players.host.lat=myLoc.lat;players.host.lng=myLoc.lng;broadcast()}}
+  else if(hostConn&&hostConn.open)hostConn.send({t:'loc',...myLoc});
+ },()=>{},{enableHighAccuracy:true,maximumAge:3000});
+}
+
+function showGame(){$('login').style.display='none';$('game').style.display='block';render()}
+
+function hostRoom(){
+ isHost=true;roomCode=String(Math.floor(1000+Math.random()*9000));
+ peer=new Peer('zgame-'+roomCode);
+ peer.on('open',()=>{
+  myId='host';
+  players.host={name:myName,kills:0,deaths:0,lat:myLoc&&myLoc.lat,lng:myLoc&&myLoc.lng,deadUntil:0};
+  showGame();say('Room code: '+roomCode);
+ });
+ peer.on('error',e=>{$('status').textContent='Error: '+e.type});
+ peer.on('connection',c=>{
+  c.on('data',d=>hostHandle(c,d));
+  c.on('close',()=>{delete players[c.peer];delete conns[c.peer];broadcast()});
+ });
+}
+
+function hostHandle(c,d){
+ const id=c.peer;
+ if(d.t==='join'){
+  conns[id]=c;
+  players[id]={name:d.name,kills:0,deaths:0,deadUntil:0};
+ }else if(d.t==='loc'&&players[id]){players[id].lat=d.lat;players[id].lng=d.lng}
+ else if(d.t==='hit')registerHit(id,d.to);
+ broadcast();
+}
+
+function registerHit(from,to){
+ const a=players[from],b=players[to];
+ if(!a||!b||from===to)return;
+ const now=Date.now();
+ if(a.deadUntil>now||b.deadUntil>now)return;
+ a.kills++;b.deaths++;b.deadUntil=now+3000;
+ if(to==='host')goDead(a.name);else if(conns[to])conns[to].send({t:'dead',by:a.name});
+ if(from==='host')say('You got '+b.name+'!');
+ else if(conns[from])conns[from].send({t:'killed',name:b.name});
+}
+
+function broadcast(){
+ const data={t:'state',players};
+ Object.values(conns).forEach(c=>c.open&&c.send(data));
+ render();
+}
+
+function joinRoom(code){
+ roomCode=code;peer=new Peer();
+ peer.on('open',id=>{
+  myId=id;
+  hostConn=peer.connect('zgame-'+code,{reliable:true});
+  hostConn.on('open',()=>{
+   hostConn.send({t:'join',name:myName});
+   if(myLoc)hostConn.send({t:'loc',...myLoc});
+   showGame();
+  });
+  hostConn.on('data',d=>{
+   if(d.t==='state'){players=d.players;render()}
+   else if(d.t==='dead')goDead(d.by);
+   else if(d.t==='killed')say('You got '+d.name+'!');
+  });
+  hostConn.on('close',()=>say('Host left the game'));
+ });
+ peer.on('error',e=>{$('status').textContent='Room not found: '+e.type});
+}
+
+function goDead(by){
+ amDead=true;$('dead').style.display='flex';
+ $('dead').textContent='You are down!'+(by?' (by '+by+')':'');
+ if(navigator.vibrate)navigator.vibrate(300);
+ setTimeout(()=>{amDead=false;$('dead').style.display='none'},3000);
+}
+
+function render(){
+ const me=players[myId];
+ const list=Object.entries(players).sort((a,b)=>b[1].kills-a[1].kills);
+ $('board').innerHTML='<b>Room '+roomCode+' | Scoreboard</b>'+list.map(([id,p])=>{
+  const d=id===myId?null:dist(me,p);
+  return '<div><span>'+(id===myId?'* ':'')+p.name+(d!=null?' ('+d+' m)':'')+'</span><span>Kills '+p.kills+' / Deaths '+p.deaths+'</span></div>';
+ }).join('');
+ const others=list.filter(([id])=>id!==myId);
+ if(!others.find(([id])=>id===target))target=others.length?others[0][0]:null;
+ $('chips').innerHTML='';
+ others.forEach(([id,p])=>{
+  const b=document.createElement('div');
+  b.className='chip'+(id===target?' sel':'');
+  b.textContent=p.name;
+  b.onclick=()=>{target=id;render()};
+  $('chips').appendChild(b);
+ });
+}
+
+$('fire').onclick=()=>{
+ if(amDead)return;
+ shootFx();
+ if(navigator.vibrate)navigator.vibrate(60);
+ if(!target)return;
+ if(model&&!aimed){say('Miss!');return}
+ if(isHost)registerHit('host',target),broadcast();
+ else hostConn.send({t:'hit',to:target});
+};
+</script>
+</body>
+</html>
