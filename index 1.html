@@ -1,0 +1,132 @@
+<!DOCTYPE html>
+<html lang="bn">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>নয়নের সাম্রাজ্য</title>
+<style>
+  *{box-sizing:border-box;font-family:Hind Siliguri, sans-serif}
+  body{margin:0;background:#0f172a;color:white;text-align:center;padding:15px}
+  h1{font-size:28px;margin:5px;color:#facc15}
+  .card{background:#1e293b;padding:15px;border-radius:15px;margin:10px auto;max-width:420px;box-shadow:0 5px 20px rgba(0,0,0,.4)}
+  .big-btn{width:150px;height:150px;border-radius:50%;border:5px solid #facc15;background:#eab308;font-size:22px;font-weight:bold;cursor:pointer;box-shadow:0 0 25px #facc15}
+  .big-btn:active{transform:scale(.95)}
+  button{padding:10px 15px;border:none;border-radius:10px;background:#22c55e;color:white;font-weight:bold;cursor:pointer;width:100%;margin-top:8px;font-size:16px}
+  button:disabled{background:#475569}
+  .stats{display:flex;justify-content:space-between;gap:10px}
+  .stats div{background:#0f172a;padding:10px;border-radius:10px;flex:1}
+  .bar{height:18px;background:#334155;border-radius:20px;overflow:hidden;margin-top:8px}
+  #fill{height:100%;width:0%;background:#facc15;transition:.3s}
+</style>
+</head>
+<body>
+
+<h1>👑 নয়নের সাম্রাজ্য</h1>
+<p>ঢাকা শহরে নিজের দল বড় করো!</p>
+
+<div class="card">
+  <div class="stats">
+    <div>💰 টাকা<br><b id="money">0</b></div>
+    <div>👥 দলের লোক<br><b id="members">0</b></div>
+    <div>🏙️ লেভেল<br><b id="level">1 - পাড়ার নেতা</b></div>
+  </div>
+  <p>প্রতি সেকেন্ডে ইনকাম: <b id="perSec">0</b> টাকা</p>
+  <div class="bar"><div id="fill"></div></div>
+  <p id="nextLevelText">পরের লেভেলে যেতে লাগবে: 500 টাকা</p>
+</div>
+
+<div class="card">
+  <button class="big-btn" onclick="collect()">💰<br>চাঁদা তোলো</button>
+  <p>+<span id="perClick">10</span> টাকা প্রতি ক্লিকে</p>
+</div>
+
+<div class="card">
+  <h3>🛒 দল বাড়াও</h3>
+  <button onclick="buyMember()">👤 নতুন লোক আনো - <span id="memberCost">50</span> টাকা</button>
+  <button onclick="buyBusiness()">🏪 নতুন এলাকা দখল করো - <span id="areaCost">200</span> টাকা<br><small>প্রতি ক্লিকে +20 টাকা বাড়বে</small></button>
+  <button onclick="buyBike()">🏍️ বাইক বাহিনী বানাও - <span id="bikeCost">1000</span> টাকা<br><small>প্রতি সেকেন্ডে +50 টাকা</small></button>
+  <p id="msg" style="color:#facc15;min-height:20px"></p>
+</div>
+
+<script>
+let money = 0;
+let members = 0;
+let perClick = 10;
+let perSec = 0;
+let memberCost = 50;
+let areaCost = 200;
+let bikeCost = 1000;
+let level = 1;
+
+function collect(){
+  money += perClick;
+  update();
+}
+
+function buyMember(){
+  if(money >= memberCost){
+    money -= memberCost;
+    members++;
+    perSec += 2;
+    memberCost = Math.floor(memberCost * 1.5);
+    document.getElementById('msg').innerText = "নতুন লোক দলে যোগ দিলো! 🎉";
+  } else {
+    document.getElementById('msg').innerText = "টাকা কম আছে!";
+  }
+  update();
+}
+
+function buyBusiness(){
+  if(money >= areaCost){
+    money -= areaCost;
+    perClick += 20;
+    areaCost = Math.floor(areaCost * 2);
+    document.getElementById('msg').innerText = "নতুন এলাকা তোমার দখলে!";
+  } else {
+    document.getElementById('msg').innerText = "টাকা কম আছে!";
+  }
+  update();
+}
+
+function buyBike(){
+  if(money >= bikeCost){
+    money -= bikeCost;
+    perSec += 50;
+    bikeCost = Math.floor(bikeCost * 2.5);
+    document.getElementById('msg').innerText = "বাইক বাহিনী রেডি! 🏍️";
+  } else {
+    document.getElementById('msg').innerText = "টাকা কম আছে!";
+  }
+  update();
+}
+
+function update(){
+  document.getElementById('money').innerText = money;
+  document.getElementById('members').innerText = members;
+  document.getElementById('perClick').innerText = perClick;
+  document.getElementById('perSec').innerText = perSec;
+  document.getElementById('memberCost').innerText = memberCost;
+  document.getElementById('areaCost').innerText = areaCost;
+  document.getElementById('bikeCost').innerText = bikeCost;
+
+  let levels = ["1 - পাড়ার নেতা","2 - এলাকার নেতা","3 - থানার নেতা","4 - ঢাকার কিং","5 - সাম্রাজ্যের বাদশা"];
+  let need = [0,500,2000,8000,20000];
+  let cur = 0;
+  for(let i=0;i<need.length;i++){ if(money+members*100 >= need[i]) cur=i; }
+  level = cur+1;
+  document.getElementById('level').innerText = levels[cur];
+  let next = need[cur+1] || 50000;
+  document.getElementById('nextLevelText').innerText = "পরের লেভেলে যেতে লাগবে: " + next + " পয়েন্ট";
+  let progress = Math.min(100, ((money+members*100)/next)*100);
+  document.getElementById('fill').style.width = progress + "%";
+}
+
+setInterval(()=>{
+  money += perSec;
+  update();
+},1000);
+
+update();
+</script>
+</body>
+</html>
